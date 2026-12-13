@@ -66,12 +66,19 @@ private fun localeFor(code:String) = when(code) { "en"->Locale.US; "de"->Locale.
 
 class MainActivity : ComponentActivity() {
     private lateinit var offlineTts: OfflineRussianTts
+    private var voiceReady by mutableStateOf(false)
+    private var voiceBusy by mutableStateOf(false)
+    private var voiceProgress by mutableIntStateOf(0)
+    private var voiceStatus by mutableStateOf("Голос ещё не загружен")
+    private var voiceError by mutableStateOf<String?>(null)
     private var language="ru"
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         immersive()
         offlineTts = OfflineRussianTts(applicationContext)
+        voiceReady = offlineTts.isDownloaded()
+        voiceStatus = if (voiceReady) "Голос готов · доступен офлайн" else "Голос ещё не загружен"
         val dao=RandomizerDatabase.get(this).historyDao()
         val lang="ru"; language=lang
         val used=prefs.getString("used","").orEmpty().split(",").mapNotNull{it.toIntOrNull()}.toSet()
@@ -82,7 +89,59 @@ class MainActivity : ComponentActivity() {
                     initialSound=prefs.getBoolean("sound",true), initialAnimation=prefs.getBoolean("animation",true),
                     initialNoRepeat=prefs.getBoolean("no_repeat",false), initialUsed=used,
                     onGenerate={value->lifecycleScope.launch{dao.add(GeneratedNumber(value=value))}},
-                    onSpeak={value,code,enabled->if(enabled && code=="ru") lifecycleScope.launch { runCatching { offlineTts.speak(value.toString()) } }},
+                    onSpeak={value,code,enabled->if(enabled && code=="ru") lifecycleScope.launch {
+                        try {
+                            if (!offlineTts.isDownloaded()) {
+                                voiceBusy = true; voiceError = null
+                                offlineTts.downloadModel { message, percent -> runOnUiThread {
+                                    voiceStatus = message; voiceProgress = percent
+                                } }
+                                voiceReady = true
+                            }
+                            voiceStatus = "Озвучивание результата…"
+                            offlineTts.speak(value.toString())
+                            voiceStatus = "Голос готов · доступен офлайн"
+                        } catch (e: Exception) {
+                            voiceError = e.localizedMessage ?: "Не удалось запустить озвучивание"
+                            voiceStatus = "Ошибка голосового движка"
+                        } finally { voiceBusy = false }
+                    }},
+                    voiceReady=voiceReady, voiceBusy=voiceBusy, voiceProgress=voiceProgress,
+                    voiceStatus=voiceStatus, voiceError=voiceError,
+                    onDownloadVoice={
+                        if (!voiceBusy) lifecycleScope.launch {
+                            voiceBusy = true; voiceError = null; voiceProgress = 0
+                            try {
+                                offlineTts.downloadModel { message, percent -> runOnUiThread {
+                                    voiceStatus = message; voiceProgress = percent
+                                } }
+                                voiceReady = true
+                                voiceStatus = "Голос готов · доступен офлайн"
+                            } catch (e: Exception) {
+                                voiceError = e.localizedMessage ?: "Не удалось загрузить голос"
+                                voiceStatus = "Ошибка загрузки"
+                            } finally { voiceBusy = false }
+                        }
+                    },
+                    onTestVoice={
+                        if (!voiceBusy) lifecycleScope.launch {
+                            voiceBusy = true; voiceError = null
+                            try {
+                                if (!offlineTts.isDownloaded()) {
+                                    offlineTts.downloadModel { message, percent -> runOnUiThread {
+                                        voiceStatus = message; voiceProgress = percent
+                                    } }
+                                    voiceReady = true
+                                }
+                                voiceStatus = "Проверка воспроизведения…"
+                                offlineTts.speak("Проверка озвучивания. Голос Geckotouch готов к работе.")
+                                voiceStatus = "Проверка завершена успешно · офлайн"
+                            } catch (e: Exception) {
+                                voiceError = e.localizedMessage ?: "Не удалось воспроизвести тестовую фразу"
+                                voiceStatus = "Ошибка воспроизведения"
+                            } finally { voiceBusy = false }
+                        }
+                    },
                     onClear={lifecycleScope.launch{dao.clear()}},
                     onSave={code,sound,animation,noRepeat,seen->
                         prefs.edit().putString("language",code).putBoolean("sound",sound).putBoolean("animation",animation)
@@ -100,7 +159,9 @@ class MainActivity : ComponentActivity() {
 @Composable private fun RandomizerApp(
     history:Flow<List<GeneratedNumber>>, initialLanguage:String, initialSound:Boolean, initialAnimation:Boolean,
     initialNoRepeat:Boolean, initialUsed:Set<Int>, onGenerate:(Int)->Unit, onSpeak:(Int,String,Boolean)->Unit,
-    onClear:()->Unit, onSave:(String,Boolean,Boolean,Boolean,Set<Int>)->Unit
+    onClear:()->Unit, onSave:(String,Boolean,Boolean,Boolean,Set<Int>)->Unit,
+    voiceReady:Boolean, voiceBusy:Boolean, voiceProgress:Int, voiceStatus:String, voiceError:String?,
+    onDownloadVoice:()->Unit, onTestVoice:()->Unit
 ){
     var minText by remember{mutableStateOf("1")}; var maxText by remember{mutableStateOf("100")}
     var result by remember{mutableIntStateOf(0)}; var hasResult by remember{mutableStateOf(false)}
@@ -123,7 +184,8 @@ class MainActivity : ComponentActivity() {
             }
             when(screen){
                 "history"->HistoryScreen(records,w){clearDialog=true}
-                "settings"->SettingsScreen(w,language,{language=it;save()},sound,{sound=it;save()},animation,{animation=it;save()})
+                "settings"->SettingsScreen(w,language,{language=it;save()},sound,{sound=it;save()},animation,{animation=it;save()},
+                    voiceReady,voiceBusy,voiceProgress,voiceStatus,voiceError,onDownloadVoice,onTestVoice)
                 else->GeneratorScreen(w,minText,{minText=it.filter(Char::isDigit).take(10)},maxText,{maxText=it.filter(Char::isDigit).take(10)},result,hasResult,noRepeat,{noRepeat=it;used=emptySet();save()},used.size,error,animating,animation,{
                     val min=minText.toLongOrNull();val max=maxText.toLongOrNull()
                     error=when{min==null||max==null||min<1||max<min||max>Int.MAX_VALUE.toLong()->w.invalid;max-min+1>1_000_000L->w.tooWide;else->null}
@@ -174,5 +236,39 @@ class MainActivity : ComponentActivity() {
 
 @Composable private fun HistoryScreen(records:List<GeneratedNumber>,w:Words,onClear:()->Unit){Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(14.dp)){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(w.historyTitle,color=OuterSpace,fontSize=30.sp,fontWeight=FontWeight.Bold);TextButton(onClick=onClear){Text(w.clearHistory,color=OfficeGreen,fontWeight=FontWeight.Bold)}};if(records.isEmpty())Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text(w.empty,color=OuterSpace,fontSize=24.sp)}else LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){items(records,key={it.id}){item->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SoftGreen).padding(horizontal=24.dp,vertical=14.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(item.value.toString(),color=OfficeGreen,fontSize=28.sp,fontWeight=FontWeight.Bold);Text(DateFormat.getDateTimeInstance().format(Date(item.createdAt)),color=OuterSpace,fontSize=16.sp)}}}}}
 
-@Composable private fun SettingsScreen(w:Words,language:String,onLanguage:(String)->Unit,sound:Boolean,onSound:(Boolean)->Unit,animation:Boolean,onAnimation:(Boolean)->Unit){Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(18.dp)){Text(w.settingsTitle,color=OuterSpace,fontSize=32.sp,fontWeight=FontWeight.Bold);Text(w.speechLanguage,color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.SemiBold);Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){listOf("ru" to "Русский","en" to "English","de" to "Deutsch","fr" to "Français","zh" to "中文").forEach{(code,label)->FilterChip(selected=language==code,onClick={onLanguage(code)},enabled=(code=="ru"),label={Text(label,fontSize=18.sp)})}};Setting(w.sound,sound,onSound);Setting(w.animation,animation,onAnimation);Text("Версия 0.3.0: встроенная офлайн-озвучка на русском. При первом запуске голосовая модель загружается один раз; далее работает без интернета. Остальные языки будут добавлены после тестирования.",color=OuterSpace.copy(alpha=.75f),fontSize=15.sp)}}
+@Composable private fun SettingsScreen(
+    w:Words, language:String, onLanguage:(String)->Unit, sound:Boolean, onSound:(Boolean)->Unit,
+    animation:Boolean, onAnimation:(Boolean)->Unit, voiceReady:Boolean, voiceBusy:Boolean,
+    voiceProgress:Int, voiceStatus:String, voiceError:String?, onDownloadVoice:()->Unit, onTestVoice:()->Unit
+){
+    Column(Modifier.fillMaxSize().padding(end=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text(w.settingsTitle,color=OuterSpace,fontSize=30.sp,fontWeight=FontWeight.Bold)
+        Text(w.speechLanguage,color=OuterSpace,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            listOf("ru" to "Русский","en" to "English","de" to "Deutsch","fr" to "Français","zh" to "中文").forEach { (code,label) ->
+                FilterChip(selected=language==code,onClick={onLanguage(code)},enabled=(code=="ru"),label={Text(label,fontSize=16.sp)})
+            }
+        }
+        Setting(w.sound,sound,onSound)
+        Setting(w.animation,animation,onAnimation)
+        HorizontalDivider(color=SoftGreen)
+        Text("Голосовая модель · Русский",color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.Bold)
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(if(voiceReady) "●" else "○",color=if(voiceReady) OfficeGreen else OuterSpace,fontSize=20.sp)
+            Text(voiceStatus,color=OuterSpace,fontSize=16.sp)
+        }
+        if (voiceBusy) LinearProgressIndicator(progress={voiceProgress.coerceIn(0,100)/100f},modifier=Modifier.fillMaxWidth(),color=OfficeGreen)
+        if (voiceBusy && voiceProgress>0) Text("$voiceProgress%",color=OuterSpace,fontSize=14.sp)
+        if (voiceError!=null) Text("Ошибка: $voiceError",color=MaterialTheme.colorScheme.error,fontSize=15.sp)
+        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Button(onClick=onDownloadVoice,enabled=!voiceBusy && !voiceReady,colors=ButtonDefaults.buttonColors(containerColor=SGBusGreen,contentColor=Color(0xFF173400))) {
+                Text(if(voiceReady) "Голос загружен" else "Скачать голос")
+            }
+            OutlinedButton(onClick=onTestVoice,enabled=!voiceBusy && voiceReady) { Text("Проверить голос") }
+        }
+        Text("Модель загружается один раз при подключении к интернету. После загрузки озвучивание работает офлайн. Для первой загрузки потребуется около 65 МБ свободного места.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
+        Text("Текущая русская модель: Denis (мужской голос). Женский вариант будет добавлен после проверки прав на коммерческое использование.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
+        Text("Версия 0.3.2 · управление загрузкой и проверкой офлайн-голоса",color=OuterSpace.copy(alpha=.65f),fontSize=13.sp)
+    }
+}
 @Composable private fun Setting(label:String,checked:Boolean,onChange:(Boolean)->Unit){Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(label,color=OuterSpace,fontSize=21.sp,modifier=Modifier.weight(1f));Switch(checked,onChange,colors=SwitchDefaults.colors(checkedThumbColor=BrandWhite,checkedTrackColor=OfficeGreen))}}

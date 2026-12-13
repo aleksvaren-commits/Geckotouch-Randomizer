@@ -1,4 +1,4 @@
-# Geckotouch Randomizer — Android MVP 0.2.0
+# Geckotouch Randomizer — Android 0.3.2
 
 Native Android application for Geckotouch interactive panels. Built with Kotlin, Jetpack Compose and Room.
 
@@ -10,9 +10,10 @@ Native Android application for Geckotouch interactive panels. Built with Kotlin,
 - Positive integer range (minimum 1; maximum up to `Int.MAX_VALUE`).
 - Optional no-repeat cycle; used values are stored locally. The supported range is capped at 1,000,000 values for responsive no-repeat selection.
 - Persistent generation history in a local Room database.
-- Speech-language choices: Russian, English, German, French and Simplified Chinese.
+- Speech-language UI: Russian is currently enabled; other languages are visible but not yet available.
 - Sound and mascot-animation settings stored locally.
-- No account, server, or internet permission required.
+- Russian offline Piper voice can be downloaded manually from Settings, with progress, status, error reporting and a test playback button. The model remains on-device after download.
+- No account or cloud TTS. Internet permission is used only for the one-time voice-model download; after download, speech synthesis runs offline.
 
 ## Build APK without Android Studio
 
@@ -31,7 +32,7 @@ The workflow installs JDK 17 and Gradle 8.9 on GitHub's hosted runner. A local A
 
 - `minSdk = 23` is provisional. The Android versions on the target panel fleet have not yet been confirmed.
 - The interface is landscape-first and adaptive, but has not yet been tested on physical Geckotouch 4K panels.
-- Speech uses the Android Text-to-Speech engine. Voice availability and offline operation depend on the panel firmware and installed TTS voice packages.
+- Speech uses Sherpa-ONNX with a Piper voice model. The current Russian voice is Denis (male); a female Russian voice is not included until its full training-data licensing chain is cleared for commercial distribution.
 - This repository contains source code, not a prebuilt or signed APK. The workflow currently creates a debug APK for testing. A production release requires signing configuration.
 
 ## Main source files
