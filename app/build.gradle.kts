@@ -13,8 +13,8 @@ android {
         applicationId = "ru.geckotouch.randomizer"
         minSdk = 23
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
     }
 
     buildFeatures { compose = true }
@@ -40,7 +40,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-android:2.0.3")
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.3")
     implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
