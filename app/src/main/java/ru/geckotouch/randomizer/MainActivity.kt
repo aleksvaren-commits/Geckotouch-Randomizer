@@ -1,7 +1,6 @@
 package ru.geckotouch.randomizer
 
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -44,6 +43,7 @@ import ru.geckotouch.randomizer.ui.theme.*
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import ru.geckotouch.randomizer.tts.OfflineRussianTts
 import kotlin.random.Random
 
 private const val PREFS = "geckotouch_randomizer"
@@ -64,17 +64,16 @@ private val words = mapOf(
 )
 private fun localeFor(code:String) = when(code) { "en"->Locale.US; "de"->Locale.GERMANY; "fr"->Locale.FRANCE; "zh"->Locale.SIMPLIFIED_CHINESE; else->Locale("ru","RU") }
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
-    private var tts:TextToSpeech?=null
-    private var ttsReady=false
+class MainActivity : ComponentActivity() {
+    private lateinit var offlineTts: OfflineRussianTts
     private var language="ru"
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         immersive()
-        tts=TextToSpeech(this,this)
+        offlineTts = OfflineRussianTts(applicationContext)
         val dao=RandomizerDatabase.get(this).historyDao()
-        val lang=prefs.getString("language","ru")?:"ru"; language=lang
+        val lang="ru"; language=lang
         val used=prefs.getString("used","").orEmpty().split(",").mapNotNull{it.toIntOrNull()}.toSet()
         setContent {
             MaterialTheme(colorScheme=lightColorScheme(primary=OfficeGreen,secondary=SGBusGreen,background=BrandWhite,surface=BrandWhite,onSurface=OuterSpace)) {
@@ -83,7 +82,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     initialSound=prefs.getBoolean("sound",true), initialAnimation=prefs.getBoolean("animation",true),
                     initialNoRepeat=prefs.getBoolean("no_repeat",false), initialUsed=used,
                     onGenerate={value->lifecycleScope.launch{dao.add(GeneratedNumber(value=value))}},
-                    onSpeak={value,code,enabled->if(enabled)speak(value,code)},
+                    onSpeak={value,code,enabled->if(enabled && code=="ru") lifecycleScope.launch { runCatching { offlineTts.speak(value.toString()) } }},
                     onClear={lifecycleScope.launch{dao.clear()}},
                     onSave={code,sound,animation,noRepeat,seen->
                         prefs.edit().putString("language",code).putBoolean("sound",sound).putBoolean("animation",animation)
@@ -95,9 +94,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
     private fun immersive(){ @Suppress("DEPRECATION") window.decorView.systemUiVisibility=(View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive()}
-    override fun onInit(status:Int){ttsReady=status==TextToSpeech.SUCCESS;if(ttsReady)tts?.language=localeFor(language)}
-    private fun speak(value:Int,code:String){language=code;if(!ttsReady)return;val loc=localeFor(code);if((tts?.isLanguageAvailable(loc)?:-2)>=TextToSpeech.LANG_AVAILABLE){tts?.language=loc;tts?.speak(value.toString(),TextToSpeech.QUEUE_FLUSH,null,"gecko-$value")}}
-    override fun onDestroy(){tts?.stop();tts?.shutdown();super.onDestroy()}
+    override fun onDestroy(){super.onDestroy()}
 }
 
 @Composable private fun RandomizerApp(
@@ -177,5 +174,5 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
 @Composable private fun HistoryScreen(records:List<GeneratedNumber>,w:Words,onClear:()->Unit){Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(14.dp)){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(w.historyTitle,color=OuterSpace,fontSize=30.sp,fontWeight=FontWeight.Bold);TextButton(onClick=onClear){Text(w.clearHistory,color=OfficeGreen,fontWeight=FontWeight.Bold)}};if(records.isEmpty())Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text(w.empty,color=OuterSpace,fontSize=24.sp)}else LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){items(records,key={it.id}){item->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SoftGreen).padding(horizontal=24.dp,vertical=14.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(item.value.toString(),color=OfficeGreen,fontSize=28.sp,fontWeight=FontWeight.Bold);Text(DateFormat.getDateTimeInstance().format(Date(item.createdAt)),color=OuterSpace,fontSize=16.sp)}}}}}
 
-@Composable private fun SettingsScreen(w:Words,language:String,onLanguage:(String)->Unit,sound:Boolean,onSound:(Boolean)->Unit,animation:Boolean,onAnimation:(Boolean)->Unit){Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(18.dp)){Text(w.settingsTitle,color=OuterSpace,fontSize=32.sp,fontWeight=FontWeight.Bold);Text(w.speechLanguage,color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.SemiBold);Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){listOf("ru" to "Русский","en" to "English","de" to "Deutsch","fr" to "Français","zh" to "中文").forEach{(code,label)->FilterChip(selected=language==code,onClick={onLanguage(code)},label={Text(label,fontSize=18.sp)})}};Setting(w.sound,sound,onSound);Setting(w.animation,animation,onAnimation);Text("Голосовые пакеты зависят от Android и прошивки панели. Для офлайн-озвучивания нужные голоса должны быть установлены на устройстве.",color=OuterSpace.copy(alpha=.75f),fontSize=15.sp)}}
+@Composable private fun SettingsScreen(w:Words,language:String,onLanguage:(String)->Unit,sound:Boolean,onSound:(Boolean)->Unit,animation:Boolean,onAnimation:(Boolean)->Unit){Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(18.dp)){Text(w.settingsTitle,color=OuterSpace,fontSize=32.sp,fontWeight=FontWeight.Bold);Text(w.speechLanguage,color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.SemiBold);Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){listOf("ru" to "Русский","en" to "English","de" to "Deutsch","fr" to "Français","zh" to "中文").forEach{(code,label)->FilterChip(selected=language==code,onClick={onLanguage(code)},enabled=(code=="ru"),label={Text(label,fontSize=18.sp)})}};Setting(w.sound,sound,onSound);Setting(w.animation,animation,onAnimation);Text("Версия 0.3.0: встроенная офлайн-озвучка на русском. При первом запуске голосовая модель загружается один раз; далее работает без интернета. Остальные языки будут добавлены после тестирования.",color=OuterSpace.copy(alpha=.75f),fontSize=15.sp)}}
 @Composable private fun Setting(label:String,checked:Boolean,onChange:(Boolean)->Unit){Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(label,color=OuterSpace,fontSize=21.sp,modifier=Modifier.weight(1f));Switch(checked,onChange,colors=SwitchDefaults.colors(checkedThumbColor=BrandWhite,checkedTrackColor=OfficeGreen))}}
