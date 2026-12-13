@@ -76,10 +76,8 @@ class OfflineRussianTts(private val context: Context) {
 
     suspend fun speak(text: String) = withContext(Dispatchers.IO) {
         val tts = mutex.withLock {
-            if (!isDownloaded()) {
-                dir.mkdirs()
-                download(MODEL_URL, modelFile)
-                download(CONFIG_URL, configFile)
+            check(isDownloaded()) {
+                "Голосовая модель не загружена или повреждена. Откройте настройки и нажмите «Скачать голос»."
             }
             engine ?: run {
                 piperPhonemizeInitialize(context)
@@ -157,7 +155,7 @@ class OfflineRussianTts(private val context: Context) {
             connectTimeout = 25000
             readTimeout = 120000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.2")
+            setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.4")
             setRequestProperty("Accept", "application/octet-stream")
         }
         val temp = File(destination.parentFile, destination.name + ".part")
