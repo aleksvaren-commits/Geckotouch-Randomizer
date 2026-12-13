@@ -15,27 +15,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.net.URL
 
 /** Russian Piper voice. The model is downloaded once and then used fully offline. */
 class OfflineRussianTts(private val context: Context) {
     companion object {
         private const val MODEL = "ru_RU-denis-medium.onnx"
-        private const val MODEL_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx"
-        private const val CONFIG_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json"
+        // Sherpa-ONNX's converted Piper package includes the ONNX metadata and tokens.txt.
+        // The raw Piper ONNX + JSON from rhasspy/piper-voices cannot be opened directly by Sherpa.
+        private const val MODEL_ARCHIVE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2"
         private const val CARD_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/denis/medium/MODEL_CARD"
     }
 
     private val dir = File(context.filesDir, "tts/ru_RU-denis-medium")
     private val modelFile get() = File(dir, MODEL)
-    private val configFile get() = File(dir, "$MODEL.json")
+    private val tokensFile get() = File(dir, "tokens.txt")
     private val mutex = Mutex()
     @Volatile private var engine: OfflineTts? = null
 
     fun isDownloaded(): Boolean = modelFile.exists() && modelFile.length() > 1_000_000L &&
-        configFile.exists() && configFile.length() > 100L
+        tokensFile.exists() && tokensFile.length() > 100L
 
     suspend fun downloadModel(onProgress: (String, Int) -> Unit = { _, _ -> }) {
         withContext(Dispatchers.IO) {
@@ -45,15 +51,15 @@ class OfflineRussianTts(private val context: Context) {
                     return@withLock
                 }
                 dir.mkdirs()
-                onProgress("Загрузка русской голосовой модели…", 0)
-                download(MODEL_URL, modelFile) { percent ->
-                    onProgress("Загрузка голосовой модели…", (percent * 0.94f).toInt())
+                onProgress("Загрузка совместимого пакета Sherpa-ONNX…", 0)
+                val archive = File(dir, "voice-model.tar.bz2")
+                download(MODEL_ARCHIVE_URL, archive) { percent ->
+                    onProgress("Загрузка голосовой модели…", percent)
                 }
-                onProgress("Загрузка конфигурации…", 96)
-                download(CONFIG_URL, configFile) { percent ->
-                    onProgress("Загрузка конфигурации…", 96 + (percent * 0.04f).toInt())
-                }
-                check(isDownloaded()) { "Файлы голоса загружены не полностью. Повторите загрузку." }
+                onProgress("Подготовка модели и словаря…", 96)
+                extractModelFiles(archive)
+                archive.delete()
+                check(isDownloaded()) { "В пакете не найдены модель ONNX или tokens.txt. Повторите загрузку." }
                 // The card is retained for attribution/licensing, but it is not required for playback.
                 runCatching { download(CARD_URL, File(dir, "MODEL_CARD")) }
                 File(dir, "MODEL_NOTICE.txt").writeText(
@@ -77,9 +83,21 @@ class OfflineRussianTts(private val context: Context) {
             }
             engine ?: run {
                 piperPhonemizeInitialize(context)
+                check(tokensFile.exists() && tokensFile.length() > 100L) {
+                    "Не найден tokens.txt. Удалите голосовую модель и загрузите её заново."
+                }
                 val config = OfflineTtsConfig(
                     model = OfflineTtsModelConfig(
-                        vits = OfflineTtsVitsModelConfig(model = modelFile.absolutePath)
+                        vits = OfflineTtsVitsModelConfig(
+                            model = modelFile.absolutePath,
+                            tokens = tokensFile.absolutePath,
+                            noiseScale = 0.667f,
+                            noiseScaleW = 0.8f,
+                            lengthScale = 1.0f
+                        ),
+                        numThreads = 2,
+                        debug = true,
+                        provider = "cpu"
                     )
                 )
                 OfflineTts(config = config).also { engine = it }
@@ -92,9 +110,46 @@ class OfflineRussianTts(private val context: Context) {
         } finally {
             phonemes.close()
         }
-        val audio = tts.generateWithConfig(text, GenerationConfig(phonemeCodepoints = codes))
+        // Text is already phonemized; Sherpa expects an empty text string with phonemeCodepoints.
+        val audio = tts.generateWithConfig("", GenerationConfig(phonemeCodepoints = codes))
         check(audio.samples.isNotEmpty() && audio.sampleRate > 0) { "Синтезатор не создал аудиоданные" }
         play(audio.samples, audio.sampleRate)
+    }
+
+    private fun extractModelFiles(archive: File) {
+        var modelFound = false
+        var tokensFound = false
+        TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archive)))).use { tar ->
+            while (true) {
+                val entry = tar.nextTarEntry ?: break
+                if (!entry.isFile) continue
+                when (File(entry.name).name) {
+                    MODEL -> {
+                        FileOutputStream(File(dir, MODEL)).use { out -> copyTarEntry(tar, out, entry.size) }
+                        modelFound = true
+                    }
+                    "tokens.txt" -> {
+                        FileOutputStream(File(dir, "tokens.txt")).use { out -> copyTarEntry(tar, out, entry.size) }
+                        tokensFound = true
+                    }
+                }
+                if (modelFound && tokensFound) break
+            }
+        }
+        check(modelFound && tokensFound) {
+            "Архив модели Sherpa-ONNX не содержит обязательные файлы model.onnx и tokens.txt"
+        }
+    }
+
+    private fun copyTarEntry(input: TarArchiveInputStream, output: FileOutputStream, size: Long) {
+        var remaining = size
+        val buffer = ByteArray(64 * 1024)
+        while (remaining > 0) {
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            check(count >= 0) { "Архив голосовой модели повреждён" }
+            output.write(buffer, 0, count)
+            remaining -= count
+        }
     }
 
     private fun download(address: String, destination: File, onProgress: (Int) -> Unit = {}) {

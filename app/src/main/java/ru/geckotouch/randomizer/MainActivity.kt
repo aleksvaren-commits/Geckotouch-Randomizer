@@ -266,9 +266,9 @@ class MainActivity : ComponentActivity() {
             }
             OutlinedButton(onClick=onTestVoice,enabled=!voiceBusy && voiceReady) { Text("Проверить голос") }
         }
-        Text("Модель загружается один раз при подключении к интернету. После загрузки озвучивание работает офлайн. Для первой загрузки потребуется около 65 МБ свободного места.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
+        Text("Загружается совместимый пакет Sherpa-ONNX с моделью и словарём токенов. После загрузки озвучивание работает офлайн. Для первой загрузки потребуется около 70 МБ свободного места.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
         Text("Текущая русская модель: Denis (мужской голос). Женский вариант будет добавлен после проверки прав на коммерческое использование.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
-        Text("Версия 0.3.2 · управление загрузкой и проверкой офлайн-голоса",color=OuterSpace.copy(alpha=.65f),fontSize=13.sp)
+        Text("Версия 0.3.3 · исправлена подготовка модели Sherpa-ONNX",color=OuterSpace.copy(alpha=.65f),fontSize=13.sp)
     }
 }
 @Composable private fun Setting(label:String,checked:Boolean,onChange:(Boolean)->Unit){Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(label,color=OuterSpace,fontSize=21.sp,modifier=Modifier.weight(1f));Switch(checked,onChange,colors=SwitchDefaults.colors(checkedThumbColor=BrandWhite,checkedTrackColor=OfficeGreen))}}
