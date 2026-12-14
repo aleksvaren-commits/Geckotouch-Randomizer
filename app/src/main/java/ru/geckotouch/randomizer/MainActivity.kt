@@ -90,23 +90,33 @@ class MainActivity : ComponentActivity() {
                     initialSound=prefs.getBoolean("sound",true), initialAnimation=prefs.getBoolean("animation",true),
                     initialNoRepeat=prefs.getBoolean("no_repeat",false), initialUsed=used,
                     onGenerate={value->lifecycleScope.launch{dao.add(GeneratedNumber(value=value))}},
-                    onSpeak={value,code,enabled->if(enabled) lifecycleScope.launch {
-                        try {
-                            voiceBusy = true; voiceError = null
-                            if (!offlineTts.isDownloaded(code)) {
-                                offlineTts.downloadModel(code) { message, percent -> runOnUiThread {
-                                    voiceStatus = message; voiceProgress = percent
-                                } }
-                                voiceReady = true
-                            }
-                            voiceStatus = "Озвучивание результата…"
-                            offlineTts.speak(code, value.toString())
-                            voiceStatus = "Голос готов · доступен офлайн"
-                        } catch (e: Exception) {
-                            voiceError = e.localizedMessage ?: "Не удалось запустить озвучивание"
-                            voiceStatus = "Ошибка голосового движка"
-                        } finally { voiceBusy = false }
-                    }},
+                    onSpeak={value,code,enabled->
+                        // Stop the previous sentence at the moment a new result is generated,
+                        // even when sound has just been switched off.
+                        val speechRequestId = offlineTts.cancelSpeech()
+                        if (enabled) lifecycleScope.launch {
+                            try {
+                                voiceBusy = true; voiceError = null
+                                if (!offlineTts.isDownloaded(code)) {
+                                    offlineTts.downloadModel(code) { message, percent -> runOnUiThread {
+                                        voiceStatus = message; voiceProgress = percent
+                                    } }
+                                    voiceReady = true
+                                }
+                                voiceStatus = "Подготовка голосового движка…"
+                                offlineTts.prepare(code)
+                                voiceStatus = "Озвучивание результата…"
+                                // 'value' is the immutable number snapshot from this tap.
+                                offlineTts.speak(code, value.toString(), speechRequestId)
+                                voiceStatus = "Голос готов · доступен офлайн"
+                            } catch (e: Exception) {
+                                if (e.message != "Озвучивание отменено") {
+                                    voiceError = e.localizedMessage ?: "Не удалось запустить озвучивание"
+                                    voiceStatus = "Ошибка голосового движка"
+                                }
+                            } finally { voiceBusy = false }
+                        }
+                    },
                     onVoiceLanguageSelected={code ->
                         language = code
                         voiceReady = offlineTts.isDownloaded(code)
@@ -125,7 +135,9 @@ class MainActivity : ComponentActivity() {
                                     voiceStatus = message; voiceProgress = percent
                                 } }
                                 voiceReady = true
-                                voiceStatus = "Голос загружен · доступен офлайн"
+                                voiceStatus = "Подготовка голосового движка…"
+                                offlineTts.prepare(code)
+                                voiceStatus = "Голос загружен · готов к работе офлайн"
                             } catch (e: Exception) {
                                 voiceError = e.localizedMessage ?: "Не удалось загрузить голос"
                                 voiceStatus = "Ошибка загрузки"
@@ -134,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onTestVoice={
                         val code = language
+                        val speechRequestId = offlineTts.cancelSpeech()
                         if (!voiceBusy) lifecycleScope.launch {
                             voiceBusy = true; voiceError = null
                             try {
@@ -143,6 +156,8 @@ class MainActivity : ComponentActivity() {
                                     } }
                                     voiceReady = true
                                 }
+                                voiceStatus = "Подготовка голосового движка…"
+                                offlineTts.prepare(code)
                                 voiceStatus = "Проверка воспроизведения…"
                                 val phrase = when(code) {
                                     "en" -> "Testing the voice. Geckotouch is ready."
@@ -151,7 +166,7 @@ class MainActivity : ComponentActivity() {
                                     "zh" -> "语音测试。Geckotouch 已准备就绪。"
                                     else -> "Проверка озвучивания. Голос Geckotouch готов к работе."
                                 }
-                                offlineTts.speak(code, phrase)
+                                offlineTts.speak(code, phrase, speechRequestId)
                                 voiceStatus = "Проверка завершена успешно · офлайн"
                             } catch (e: Exception) {
                                 voiceError = e.localizedMessage ?: "Не удалось воспроизвести тестовую фразу"
@@ -167,10 +182,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        // Warm the already-downloaded voice in the background on app launch.
+        if (voiceReady) lifecycleScope.launch {
+            try { offlineTts.prepare(lang) } catch (_: Exception) { /* surfaced on next playback */ }
+        }
     }
     private fun immersive(){ @Suppress("DEPRECATION") window.decorView.systemUiVisibility=(View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive()}
-    override fun onDestroy(){super.onDestroy()}
+    override fun onDestroy(){offlineTts.cancelSpeech();super.onDestroy()}
 }
 
 @Composable private fun RandomizerApp(
@@ -211,7 +230,8 @@ class MainActivity : ComponentActivity() {
                         else{
                             val next=if(noRepeat){var n:Int;do{n=Random.nextLong(min,max+1).toInt()}while(n in used);n}else Random.nextLong(min,max+1).toInt()
                             result=next;hasResult=true;if(noRepeat)used=used+next;save();onGenerate(next)
-                            animating=animation;scope.launch{if(animation)delay(950);animating=false;onSpeak(next,language,sound)}
+                            onSpeak(next,language,sound)
+                            animating=animation;scope.launch{if(animation)delay(950);animating=false}
                         }
                     }
                 },::reset)

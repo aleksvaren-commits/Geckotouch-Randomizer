@@ -23,6 +23,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Five downloadable offline voices. Models are kept in app-private storage. */
 class MultiLanguageOfflineTts(private val context: Context) {
@@ -45,6 +47,29 @@ class MultiLanguageOfflineTts(private val context: Context) {
     private val root = File(context.filesDir, "tts")
     private val mutex = Mutex()
     private val engines = mutableMapOf<String, OfflineTts>()
+    // Each new request invalidates older synthesis and playback requests.
+    private val speechRequest = AtomicLong(0L)
+    private val activeTrack = AtomicReference<AudioTrack?>(null)
+
+    /** Immediately invalidates pending speech and stops currently playing audio. */
+    fun cancelSpeech(): Long {
+        val requestId = speechRequest.incrementAndGet()
+        activeTrack.getAndSet(null)?.let { track ->
+            try { track.pause() } catch (_: Exception) {}
+            try { track.flush() } catch (_: Exception) {}
+            try { track.stop() } catch (_: Exception) {}
+        }
+        return requestId
+    }
+
+    /** Preloads the selected engine so the first result does not pay the model cold-start cost. */
+    suspend fun prepare(code: String) = withContext(Dispatchers.IO) {
+        val voice = voices[code] ?: error("Неподдерживаемый язык озвучивания")
+        mutex.withLock {
+            check(isDownloaded(code)) { "Голос ещё не загружен" }
+            if (engines[code] == null) engines[code] = createEngine(voice)
+        }
+    }
 
     fun isDownloaded(code: String): Boolean {
         val voice = voices[code] ?: return false
@@ -86,28 +111,33 @@ class MultiLanguageOfflineTts(private val context: Context) {
         }
     }
 
-    suspend fun speak(code: String, text: String) = withContext(Dispatchers.IO) {
-        val voice = voices[code] ?: error("Неподдерживаемый язык озвучивания")
-        mutex.withLock {
-            check(isDownloaded(code)) { "Голос не загружен. Откройте настройки и нажмите «Скачать голос»." }
-            val tts = engines[code] ?: createEngine(voice).also { engines[code] = it }
-            val audio = if (voice.kokoro) {
-                tts.generate(text, voice.speakerId, 0.96f)
-            } else {
-                val espeakVoice = tts.lang().ifEmpty { "en-us" }
-                val phonemes = piperPhonemizeText(text, espeakVoice)
-                    ?: error("Не удалось подготовить текст для синтеза")
-                val codes = try {
-                    (0 until phonemes.numSentences)
-                        .map { i -> phonemes.getPhonemes(i) }
-                        .filter { it.isNotEmpty() }
-                        .toTypedArray()
-                } finally { phonemes.close() }
-                check(codes.isNotEmpty()) { "Фонетический разбор не вернул данных" }
-                tts.generateWithConfig("", com.k2fsa.sherpa.onnx.GenerationConfig(phonemeCodepoints = codes))
+    suspend fun speak(code: String, text: String, requestId: Long) {
+        withContext(Dispatchers.IO) {
+            val voice = voices[code] ?: error("Неподдерживаемый язык озвучивания")
+            mutex.withLock {
+                check(requestId == speechRequest.get()) { "Озвучивание отменено" }
+                check(isDownloaded(code)) { "Голос не загружен. Откройте настройки и нажмите «Скачать голос»." }
+                val tts = engines[code] ?: createEngine(voice).also { engines[code] = it }
+                val audio = if (voice.kokoro) {
+                    tts.generate(text, voice.speakerId, 0.96f)
+                } else {
+                    val espeakVoice = tts.lang().ifEmpty { "en-us" }
+                    val phonemes = piperPhonemizeText(text, espeakVoice)
+                        ?: error("Не удалось подготовить текст для синтеза")
+                    val codes = try {
+                        (0 until phonemes.numSentences)
+                            .map { i -> phonemes.getPhonemes(i) }
+                            .filter { it.isNotEmpty() }
+                            .toTypedArray()
+                    } finally { phonemes.close() }
+                    check(codes.isNotEmpty()) { "Фонетический разбор не вернул данных" }
+                    tts.generateWithConfig("", com.k2fsa.sherpa.onnx.GenerationConfig(phonemeCodepoints = codes))
+                }
+                // A newer tap may have arrived while native synthesis was running.
+                check(requestId == speechRequest.get()) { "Озвучивание отменено" }
+                check(audio.samples.isNotEmpty() && audio.sampleRate > 0) { "Синтезатор не создал аудиоданные" }
+                play(audio.samples, audio.sampleRate, requestId)
             }
-            check(audio.samples.isNotEmpty() && audio.sampleRate > 0) { "Синтезатор не создал аудиоданные" }
-            play(audio.samples, audio.sampleRate)
         }
     }
 
@@ -186,7 +216,7 @@ class MultiLanguageOfflineTts(private val context: Context) {
                     readTimeout = 180000
                     instanceFollowRedirects = false
                     requestMethod = "GET"
-                    setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.6")
+                    setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.7")
                     setRequestProperty("Accept", "application/octet-stream")
                     setRequestProperty("Accept-Encoding", "identity")
                     setRequestProperty("Connection", "close")
@@ -231,7 +261,7 @@ class MultiLanguageOfflineTts(private val context: Context) {
         }
     }
 
-    private fun play(samples: FloatArray, sampleRate: Int) {
+    private fun play(samples: FloatArray, sampleRate: Int, requestId: Long) {
         val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         check(minBuffer > 0) { "Android не поддерживает выбранный аудиоформат" }
         val track = AudioTrack.Builder()
@@ -240,10 +270,18 @@ class MultiLanguageOfflineTts(private val context: Context) {
             .setBufferSizeInBytes(minBuffer.coerceAtLeast(samples.size * 4))
             .setTransferMode(AudioTrack.MODE_STATIC).build()
         try {
+            activeTrack.set(track)
+            if (requestId != speechRequest.get()) return
             val written = track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
             check(written > 0) { "Android не принял аудиоданные" }
+            if (requestId != speechRequest.get()) return
             track.play()
-            while (track.playState == AudioTrack.PLAYSTATE_PLAYING) Thread.sleep(30)
-        } finally { track.release() }
+            while (requestId == speechRequest.get() && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                Thread.sleep(20)
+            }
+        } finally {
+            activeTrack.compareAndSet(track, null)
+            track.release()
+        }
     }
 }
