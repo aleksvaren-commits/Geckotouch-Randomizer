@@ -43,7 +43,7 @@ import ru.geckotouch.randomizer.ui.theme.*
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
-import ru.geckotouch.randomizer.tts.OfflineRussianTts
+import ru.geckotouch.randomizer.tts.MultiLanguageOfflineTts
 import kotlin.random.Random
 
 private const val PREFS = "geckotouch_randomizer"
@@ -65,7 +65,7 @@ private val words = mapOf(
 private fun localeFor(code:String) = when(code) { "en"->Locale.US; "de"->Locale.GERMANY; "fr"->Locale.FRANCE; "zh"->Locale.SIMPLIFIED_CHINESE; else->Locale("ru","RU") }
 
 class MainActivity : ComponentActivity() {
-    private lateinit var offlineTts: OfflineRussianTts
+    private lateinit var offlineTts: MultiLanguageOfflineTts
     private var voiceReady by mutableStateOf(false)
     private var voiceBusy by mutableStateOf(false)
     private var voiceProgress by mutableIntStateOf(0)
@@ -76,11 +76,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         immersive()
-        offlineTts = OfflineRussianTts(applicationContext)
-        voiceReady = offlineTts.isDownloaded()
-        voiceStatus = if (voiceReady) "Голос готов · доступен офлайн" else "Голос ещё не загружен"
+        offlineTts = MultiLanguageOfflineTts(applicationContext)
         val dao=RandomizerDatabase.get(this).historyDao()
-        val lang="ru"; language=lang
+        val lang=prefs.getString("language", "ru")?.takeIf { it in setOf("ru", "en", "de", "fr", "zh") } ?: "ru"
+        language=lang
+        voiceReady = offlineTts.isDownloaded(lang)
+        voiceStatus = if (voiceReady) "Голос готов · доступен офлайн" else "Голос ещё не загружен"
         val used=prefs.getString("used","").orEmpty().split(",").mapNotNull{it.toIntOrNull()}.toSet()
         setContent {
             MaterialTheme(colorScheme=lightColorScheme(primary=OfficeGreen,secondary=SGBusGreen,background=BrandWhite,surface=BrandWhite,onSurface=OuterSpace)) {
@@ -89,34 +90,42 @@ class MainActivity : ComponentActivity() {
                     initialSound=prefs.getBoolean("sound",true), initialAnimation=prefs.getBoolean("animation",true),
                     initialNoRepeat=prefs.getBoolean("no_repeat",false), initialUsed=used,
                     onGenerate={value->lifecycleScope.launch{dao.add(GeneratedNumber(value=value))}},
-                    onSpeak={value,code,enabled->if(enabled && code=="ru") lifecycleScope.launch {
+                    onSpeak={value,code,enabled->if(enabled) lifecycleScope.launch {
                         try {
-                            if (!offlineTts.isDownloaded()) {
-                                voiceBusy = true; voiceError = null
-                                offlineTts.downloadModel { message, percent -> runOnUiThread {
+                            voiceBusy = true; voiceError = null
+                            if (!offlineTts.isDownloaded(code)) {
+                                offlineTts.downloadModel(code) { message, percent -> runOnUiThread {
                                     voiceStatus = message; voiceProgress = percent
                                 } }
                                 voiceReady = true
                             }
                             voiceStatus = "Озвучивание результата…"
-                            offlineTts.speak(value.toString())
+                            offlineTts.speak(code, value.toString())
                             voiceStatus = "Голос готов · доступен офлайн"
                         } catch (e: Exception) {
                             voiceError = e.localizedMessage ?: "Не удалось запустить озвучивание"
                             voiceStatus = "Ошибка голосового движка"
                         } finally { voiceBusy = false }
                     }},
+                    onVoiceLanguageSelected={code ->
+                        language = code
+                        voiceReady = offlineTts.isDownloaded(code)
+                        voiceError = null
+                        voiceProgress = 0
+                        voiceStatus = if (voiceReady) "Голос готов · доступен офлайн" else "Голос ещё не загружен"
+                    },
                     voiceReady=voiceReady, voiceBusy=voiceBusy, voiceProgress=voiceProgress,
                     voiceStatus=voiceStatus, voiceError=voiceError,
                     onDownloadVoice={
+                        val code = language
                         if (!voiceBusy) lifecycleScope.launch {
                             voiceBusy = true; voiceError = null; voiceProgress = 0
                             try {
-                                offlineTts.downloadModel { message, percent -> runOnUiThread {
+                                offlineTts.downloadModel(code) { message, percent -> runOnUiThread {
                                     voiceStatus = message; voiceProgress = percent
                                 } }
                                 voiceReady = true
-                                voiceStatus = "Голос готов · доступен офлайн"
+                                voiceStatus = "Голос загружен · доступен офлайн"
                             } catch (e: Exception) {
                                 voiceError = e.localizedMessage ?: "Не удалось загрузить голос"
                                 voiceStatus = "Ошибка загрузки"
@@ -124,17 +133,25 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onTestVoice={
+                        val code = language
                         if (!voiceBusy) lifecycleScope.launch {
                             voiceBusy = true; voiceError = null
                             try {
-                                if (!offlineTts.isDownloaded()) {
-                                    offlineTts.downloadModel { message, percent -> runOnUiThread {
+                                if (!offlineTts.isDownloaded(code)) {
+                                    offlineTts.downloadModel(code) { message, percent -> runOnUiThread {
                                         voiceStatus = message; voiceProgress = percent
                                     } }
                                     voiceReady = true
                                 }
                                 voiceStatus = "Проверка воспроизведения…"
-                                offlineTts.speak("Проверка озвучивания. Голос Geckotouch готов к работе.")
+                                val phrase = when(code) {
+                                    "en" -> "Testing the voice. Geckotouch is ready."
+                                    "de" -> "Sprachtest. Geckotouch ist bereit."
+                                    "fr" -> "Test de la voix. Geckotouch est prêt."
+                                    "zh" -> "语音测试。Geckotouch 已准备就绪。"
+                                    else -> "Проверка озвучивания. Голос Geckotouch готов к работе."
+                                }
+                                offlineTts.speak(code, phrase)
                                 voiceStatus = "Проверка завершена успешно · офлайн"
                             } catch (e: Exception) {
                                 voiceError = e.localizedMessage ?: "Не удалось воспроизвести тестовую фразу"
@@ -159,7 +176,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun RandomizerApp(
     history:Flow<List<GeneratedNumber>>, initialLanguage:String, initialSound:Boolean, initialAnimation:Boolean,
     initialNoRepeat:Boolean, initialUsed:Set<Int>, onGenerate:(Int)->Unit, onSpeak:(Int,String,Boolean)->Unit,
-    onClear:()->Unit, onSave:(String,Boolean,Boolean,Boolean,Set<Int>)->Unit,
+    onVoiceLanguageSelected:(String)->Unit, onClear:()->Unit, onSave:(String,Boolean,Boolean,Boolean,Set<Int>)->Unit,
     voiceReady:Boolean, voiceBusy:Boolean, voiceProgress:Int, voiceStatus:String, voiceError:String?,
     onDownloadVoice:()->Unit, onTestVoice:()->Unit
 ){
@@ -184,7 +201,7 @@ class MainActivity : ComponentActivity() {
             }
             when(screen){
                 "history"->HistoryScreen(records,w){clearDialog=true}
-                "settings"->SettingsScreen(w,language,{language=it;save()},sound,{sound=it;save()},animation,{animation=it;save()},
+                "settings"->SettingsScreen(w,language,{language=it;onVoiceLanguageSelected(it);save()},sound,{sound=it;save()},animation,{animation=it;save()},
                     voiceReady,voiceBusy,voiceProgress,voiceStatus,voiceError,onDownloadVoice,onTestVoice)
                 else->GeneratorScreen(w,minText,{minText=it.filter(Char::isDigit).take(10)},maxText,{maxText=it.filter(Char::isDigit).take(10)},result,hasResult,noRepeat,{noRepeat=it;used=emptySet();save()},used.size,error,animating,animation,{
                     val min=minText.toLongOrNull();val max=maxText.toLongOrNull()
@@ -246,13 +263,13 @@ class MainActivity : ComponentActivity() {
         Text(w.speechLanguage,color=OuterSpace,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf("ru" to "Русский","en" to "English","de" to "Deutsch","fr" to "Français","zh" to "中文").forEach { (code,label) ->
-                FilterChip(selected=language==code,onClick={onLanguage(code)},enabled=(code=="ru"),label={Text(label,fontSize=16.sp)})
+                FilterChip(selected=language==code,onClick={onLanguage(code)},enabled=true,label={Text(label,fontSize=16.sp)})
             }
         }
         Setting(w.sound,sound,onSound)
         Setting(w.animation,animation,onAnimation)
         HorizontalDivider(color=SoftGreen)
-        Text("Голосовая модель · Русский",color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.Bold)
+        Text("Голосовая модель · " + when(language) { "en" -> "Kristin · English"; "de" -> "Kerstin · Deutsch"; "fr" -> "Siwis · Français"; "zh" -> "Kokoro · 中文"; else -> "Luka · Русский" },color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(if(voiceReady) "●" else "○",color=if(voiceReady) OfficeGreen else OuterSpace,fontSize=20.sp)
             Text(voiceStatus,color=OuterSpace,fontSize=16.sp)
@@ -266,9 +283,9 @@ class MainActivity : ComponentActivity() {
             }
             OutlinedButton(onClick=onTestVoice,enabled=!voiceBusy && voiceReady) { Text("Проверить голос") }
         }
-        Text("Загружается совместимый пакет Sherpa-ONNX с моделью и словарём токенов. После загрузки озвучивание работает офлайн. Для первой загрузки потребуется около 70 МБ свободного места.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
-        Text("Текущая русская модель: Denis (мужской голос). Женский вариант будет добавлен после проверки прав на коммерческое использование.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
-        Text("Версия 0.3.3 · исправлена подготовка модели Sherpa-ONNX",color=OuterSpace.copy(alpha=.65f),fontSize=13.sp)
+        Text("Голосовая модель загружается отдельно для выбранного языка. После загрузки синтез работает без интернета. Размер моделей зависит от языка; для китайского требуется больше свободного места.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
+        Text("Выбранные голоса: Luka (RU), Kristin (EN), Kerstin (DE), Siwis (FR), Kokoro zf_001 (ZH). Все модели работают локально после загрузки.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
+        Text("Версия 0.3.5 · пять офлайн-языков озвучивания",color=OuterSpace.copy(alpha=.65f),fontSize=13.sp)
     }
 }
 @Composable private fun Setting(label:String,checked:Boolean,onChange:(Boolean)->Unit){Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(label,color=OuterSpace,fontSize=21.sp,modifier=Modifier.weight(1f));Switch(checked,onChange,colors=SwitchDefaults.colors(checkedThumbColor=BrandWhite,checkedTrackColor=OfficeGreen))}}
