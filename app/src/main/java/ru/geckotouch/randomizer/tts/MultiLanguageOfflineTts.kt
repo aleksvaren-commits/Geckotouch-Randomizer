@@ -172,28 +172,63 @@ class MultiLanguageOfflineTts(private val context: Context) {
     }
 
     private fun download(address: String, destination: File, onProgress: (Int) -> Unit) {
-        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 25000; readTimeout = 180000; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.5")
-            setRequestProperty("Accept", "application/octet-stream")
-        }
         val temp = File(destination.parentFile, destination.name + ".part")
+        var connection: HttpURLConnection? = null
         try {
-            connection.connect()
-            check(connection.responseCode in 200..299) { "Не удалось загрузить модель: HTTP ${connection.responseCode}" }
-            val total = connection.contentLengthLong
-            connection.inputStream.use { input -> temp.outputStream().buffered().use { output ->
-                val buffer = ByteArray(64 * 1024); var copied = 0L
-                while (true) {
-                    val count = input.read(buffer); if (count < 0) break
-                    output.write(buffer, 0, count); copied += count
-                    if (total > 0) onProgress(((copied * 100) / total).toInt().coerceIn(0, 100))
+            // GitHub Releases responds with a redirect to a separate asset host.
+            // Follow redirects explicitly: this is more reliable on Android devices
+            // than relying on HttpURLConnection's automatic cross-host handling.
+            var currentUrl = URL(address)
+            var redirects = 0
+            while (true) {
+                connection = (currentUrl.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 30000
+                    readTimeout = 180000
+                    instanceFollowRedirects = false
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.6")
+                    setRequestProperty("Accept", "application/octet-stream")
+                    setRequestProperty("Accept-Encoding", "identity")
+                    setRequestProperty("Connection", "close")
                 }
-            } }
+                connection!!.connect()
+                val status = connection!!.responseCode
+                if (status in listOf(301, 302, 303, 307, 308)) {
+                    val location = connection!!.getHeaderField("Location")
+                    check(!location.isNullOrBlank()) { "GitHub вернул перенаправление без адреса (HTTP $status)" }
+                    check(++redirects <= 8) { "Слишком много перенаправлений при загрузке модели" }
+                    val nextUrl = URL(currentUrl, location)
+                    check(nextUrl.protocol == "https") { "Небезопасный адрес загрузки модели" }
+                    connection!!.disconnect()
+                    connection = null
+                    currentUrl = nextUrl
+                    continue
+                }
+                check(status in 200..299) {
+                    "Не удалось загрузить модель: HTTP $status (${currentUrl.host}). Проверьте доступ к GitHub Releases."
+                }
+                val total = connection!!.contentLengthLong
+                connection!!.inputStream.use { input -> temp.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        copied += count
+                        if (total > 0) onProgress(((copied * 100) / total).toInt().coerceIn(0, 100))
+                    }
+                } }
+                break
+            }
             check(temp.length() > 100_000L) { "Загруженный пакет слишком мал" }
             check(temp.renameTo(destination)) { "Не удалось сохранить модель" }
-        } catch (e: Exception) { temp.delete(); throw e }
-        finally { connection.disconnect() }
+        } catch (e: Exception) {
+            temp.delete()
+            throw e
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun play(samples: FloatArray, sampleRate: Int) {
