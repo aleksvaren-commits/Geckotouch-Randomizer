@@ -1,6 +1,9 @@
 package ru.geckotouch.randomizer
 
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.TextToSpeech.OnInitListener
+import java.util.Locale
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -51,22 +54,25 @@ private data class Words(
     val reset:String, val historyTitle:String, val clearHistory:String, val empty:String,
     val settingsTitle:String, val interfaceLanguage:String, val animation:String,
     val invalid:String, val tooWide:String, val exhausted:String, val restart:String,
-    val cancel:String, val clear:String, val result:String, val ready:String, val used:String
+    val cancel:String, val clear:String, val result:String, val ready:String, val used:String, val voice:String
 )
 private val words = mapOf(
-    "ru" to Words("Генератор случайных чисел","ГЕНЕРАТОР","ИСТОРИЯ","НАСТРОЙКИ","Диапазон чисел","ОТ","ДО","СГЕНЕРИРОВАТЬ","Не повторять числа в текущем цикле","СБРОСИТЬ ЦИКЛ","История результатов","ОЧИСТИТЬ ИСТОРИЮ","Пока нет результатов","Настройки","Язык интерфейса","Анимация маскота","Укажите целые числа: минимум 1, максимум не меньше минимума","Диапазон не должен превышать 1 000 000 значений","Все числа этого диапазона уже использованы.","Начать новый цикл?","Отмена","Очистить","РЕЗУЛЬТАТ","Готов к генерации","Использовано"),
-    "en" to Words("Random number generator","GENERATOR","HISTORY","SETTINGS","Number range","FROM","TO","GENERATE","Do not repeat numbers in this cycle","RESET CYCLE","Results history","CLEAR HISTORY","No results yet","Settings","Interface language","Mascot animation","Enter whole numbers: minimum 1, maximum must be at least the minimum","The range must not exceed 1,000,000 values","All numbers in this range have been used.","Start a new cycle?","Cancel","Clear","RESULT","Ready to generate","Used"),
-    "de" to Words("Zufallszahlengenerator","GENERATOR","VERLAUF","EINSTELLUNGEN","Zahlenbereich","VON","BIS","GENERIEREN","Zahlen in diesem Durchlauf nicht wiederholen","DURCHLAUF ZURÜCKSETZEN","Ergebnisverlauf","VERLAUF LÖSCHEN","Noch keine Ergebnisse","Einstellungen","Oberflächensprache","Maskottchen-Animation","Ganze Zahlen eingeben: Minimum 1, Maximum mindestens gleich Minimum","Der Bereich darf höchstens 1.000.000 Werte enthalten","Alle Zahlen in diesem Bereich wurden verwendet.","Neuen Durchlauf starten?","Abbrechen","Löschen","ERGEBNIS","Bereit","Verwendet"),
-    "fr" to Words("Générateur de nombres aléatoires","GÉNÉRATEUR","HISTORIQUE","PARAMÈTRES","Plage de nombres","DE","À","GÉNÉRER","Ne pas répéter les nombres pendant ce cycle","RÉINITIALISER LE CYCLE","Historique des résultats","EFFACER L’HISTORIQUE","Aucun résultat","Paramètres","Langue de l’interface","Animation de la mascotte","Saisissez des entiers : minimum 1, maximum supérieur ou égal au minimum","La plage ne doit pas dépasser 1 000 000 valeurs","Tous les nombres de cette plage ont été utilisés.","Démarrer un nouveau cycle ?","Annuler","Effacer","RÉSULTAT","Prêt","Utilisés"),
-    "zh" to Words("随机数生成器","生成器","历史记录","设置","数字范围","从","到","生成","本轮不重复数字","重置本轮","结果历史","清空历史","暂无结果","设置","界面语言","吉祥物动画","请输入整数：最小值为 1，最大值必须大于或等于最小值","数字范围不能超过 1,000,000 个值","此范围内的数字已全部使用。","开始新一轮？","取消","清空","结果","准备就绪","已使用")
+    "ru" to Words("Генератор случайных чисел","ГЕНЕРАТОР","ИСТОРИЯ","НАСТРОЙКИ","Диапазон чисел","ОТ","ДО","СГЕНЕРИРОВАТЬ","Не повторять числа в текущем цикле","СБРОСИТЬ ЦИКЛ","История результатов","ОЧИСТИТЬ ИСТОРИЮ","Пока нет результатов","Настройки","Язык интерфейса","Анимация маскота","Укажите целые числа: минимум 1, максимум не меньше минимума","Диапазон не должен превышать 1 000 000 значений","Все числа этого диапазона уже использованы.","Начать новый цикл?","Отмена","Очистить","РЕЗУЛЬТАТ","Готов к генерации","Использовано","Системное озвучивание"),
+    "en" to Words("Random number generator","GENERATOR","HISTORY","SETTINGS","Number range","FROM","TO","GENERATE","Do not repeat numbers in this cycle","RESET CYCLE","Results history","CLEAR HISTORY","No results yet","Settings","Interface language","Mascot animation","Enter whole numbers: minimum 1, maximum must be at least the minimum","The range must not exceed 1,000,000 values","All numbers in this range have been used.","Start a new cycle?","Cancel","Clear","RESULT","Ready to generate","Used","System speech"),
+    "de" to Words("Zufallszahlengenerator","GENERATOR","VERLAUF","EINSTELLUNGEN","Zahlenbereich","VON","BIS","GENERIEREN","Zahlen in diesem Durchlauf nicht wiederholen","DURCHLAUF ZURÜCKSETZEN","Ergebnisverlauf","VERLAUF LÖSCHEN","Noch keine Ergebnisse","Einstellungen","Oberflächensprache","Maskottchen-Animation","Ganze Zahlen eingeben: Minimum 1, Maximum mindestens gleich Minimum","Der Bereich darf höchstens 1.000.000 Werte enthalten","Alle Zahlen in diesem Bereich wurden verwendet.","Neuen Durchlauf starten?","Abbrechen","Löschen","ERGEBNIS","Bereit","Verwendet","Systemstimme"),
+    "fr" to Words("Générateur de nombres aléatoires","GÉNÉRATEUR","HISTORIQUE","PARAMÈTRES","Plage de nombres","DE","À","GÉNÉRER","Ne pas répéter les nombres pendant ce cycle","RÉINITIALISER LE CYCLE","Historique des résultats","EFFACER L’HISTORIQUE","Aucun résultat","Paramètres","Langue de l’interface","Animation de la mascotte","Saisissez des entiers : minimum 1, maximum supérieur ou égal au minimum","La plage ne doit pas dépasser 1 000 000 valeurs","Tous les nombres de cette plage ont été utilisés.","Démarrer un nouveau cycle ?","Annuler","Effacer","RÉSULTAT","Prêt","Utilisés","Voix système"),
+    "zh" to Words("随机数生成器","生成器","历史记录","设置","数字范围","从","到","生成","本轮不重复数字","重置本轮","结果历史","清空历史","暂无结果","设置","界面语言","吉祥物动画","请输入整数：最小值为 1，最大值必须大于或等于最小值","数字范围不能超过 1,000,000 个值","此范围内的数字已全部使用。","开始新一轮？","取消","清空","结果","准备就绪","已使用","系统语音")
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), OnInitListener {
+    private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady = false
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         immersive()
+        tts = TextToSpeech(this, this)
         val dao = RandomizerDatabase.get(this).historyDao()
         val language = prefs.getString("language", "ru") ?: "ru"
         val used = prefs.getString("used", "").orEmpty().split(",").mapNotNull { it.toIntOrNull() }.toSet()
@@ -77,17 +83,41 @@ class MainActivity : ComponentActivity() {
                     initialLanguage = language,
                     initialAnimation = prefs.getBoolean("animation", true),
                     initialNoRepeat = prefs.getBoolean("no_repeat", false),
+                    initialVoice = prefs.getBoolean("voice_enabled", false),
                     initialUsed = used,
                     onGenerate = { value -> lifecycleScope.launch { dao.add(GeneratedNumber(value = value)) } },
                     onClear = { lifecycleScope.launch { dao.clear() } },
-                    onSave = { code, animation, noRepeat, seen ->
+                    onSpeak = { value, code -> speakNumber(value, code) },
+                    onSave = { code, animation, noRepeat, voice, seen ->
                         prefs.edit().putString("language", code).putBoolean("animation", animation)
-                            .putBoolean("no_repeat", noRepeat).putString("used", seen.joinToString(",")).apply()
+                            .putBoolean("no_repeat", noRepeat).putBoolean("voice_enabled", voice).putString("used", seen.joinToString(",")).apply()
                     }
                 )
             }
         }
     }
+
+    override fun onInit(status: Int) { ttsReady = status == TextToSpeech.SUCCESS }
+
+    private fun speakNumber(value: Int, code: String) {
+        val engine = tts ?: return
+        if (!ttsReady) return
+        val locale = when (code) {
+            "ru" -> Locale("ru", "RU")
+            "en" -> Locale.US
+            "de" -> Locale.GERMANY
+            "fr" -> Locale.FRANCE
+            "zh" -> Locale.SIMPLIFIED_CHINESE
+            else -> Locale.getDefault()
+        }
+        val availability = engine.isLanguageAvailable(locale)
+        if (availability >= TextToSpeech.LANG_AVAILABLE) {
+            engine.language = locale
+            engine.speak(value.toString(), TextToSpeech.QUEUE_FLUSH, null, "random-number-$value")
+        }
+    }
+
+    override fun onDestroy() { tts?.stop(); tts?.shutdown(); tts = null; super.onDestroy() }
 
     private fun immersive() {
         @Suppress("DEPRECATION")
@@ -100,14 +130,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable private fun RandomizerApp(
     history: Flow<List<GeneratedNumber>>, initialLanguage: String, initialAnimation: Boolean,
-    initialNoRepeat: Boolean, initialUsed: Set<Int>, onGenerate: (Int) -> Unit,
-    onClear: () -> Unit, onSave: (String, Boolean, Boolean, Set<Int>) -> Unit
+    initialNoRepeat: Boolean, initialVoice: Boolean, initialUsed: Set<Int>, onGenerate: (Int) -> Unit,
+    onClear: () -> Unit, onSpeak: (Int, String) -> Unit, onSave: (String, Boolean, Boolean, Boolean, Set<Int>) -> Unit
 ) {
     var minText by remember { mutableStateOf("1") }
     var maxText by remember { mutableStateOf("100") }
     var result by remember { mutableIntStateOf(0) }
     var hasResult by remember { mutableStateOf(false) }
     var noRepeat by remember { mutableStateOf(initialNoRepeat) }
+    var voice by remember { mutableStateOf(initialVoice) }
     var used by remember { mutableStateOf(initialUsed) }
     var language by remember { mutableStateOf(if (words.containsKey(initialLanguage)) initialLanguage else "ru") }
     var animation by remember { mutableStateOf(initialAnimation) }
@@ -119,7 +150,7 @@ class MainActivity : ComponentActivity() {
     val records by history.collectAsState(initial = emptyList())
     val w = words[language] ?: words.getValue("ru")
     val scope = rememberCoroutineScope()
-    fun save() = onSave(language, animation, noRepeat, used)
+    fun save() = onSave(language, animation, noRepeat, voice, used)
     fun reset() { used = emptySet(); error = null; save() }
 
     BackHandler(screen != "generator") { screen = "generator" }
@@ -138,7 +169,7 @@ class MainActivity : ComponentActivity() {
             }
             when (screen) {
                 "history" -> HistoryScreen(records, w) { clearDialog = true }
-                "settings" -> SettingsScreen(w, language, { language = it; save() }, animation, { animation = it; save() })
+                "settings" -> SettingsScreen(w, language, { language = it; save() }, animation, { animation = it; save() }, voice, { voice = it; save() })
                 else -> GeneratorScreen(
                     w, minText, { minText = it.filter(Char::isDigit).take(10) },
                     maxText, { maxText = it.filter(Char::isDigit).take(10) }, result, hasResult,
@@ -161,7 +192,7 @@ class MainActivity : ComponentActivity() {
                                 } else Random.nextLong(min, max + 1).toInt()
                                 result = next; hasResult = true
                                 if (noRepeat) used = used + next
-                                save(); onGenerate(next)
+                                save(); onGenerate(next); if (voice) onSpeak(next, language)
                                 animating = animation
                                 scope.launch { if (animation) delay(950); animating = false }
                             }
@@ -254,7 +285,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun SettingsScreen(w: Words, language: String, onLanguage: (String) -> Unit, animation: Boolean, onAnimation: (Boolean) -> Unit) {
+@Composable private fun SettingsScreen(w: Words, language: String, onLanguage: (String) -> Unit, animation: Boolean, onAnimation: (Boolean) -> Unit, voice: Boolean, onVoice: (Boolean) -> Unit) {
     Column(Modifier.fillMaxSize().padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text(w.settingsTitle, color = OuterSpace, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Text(w.interfaceLanguage, color = OuterSpace, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
@@ -265,7 +296,9 @@ class MainActivity : ComponentActivity() {
         }
         HorizontalDivider(color = SoftGreen)
         Setting(w.animation, animation, onAnimation)
-        Text("Geckotouch Randomizer · 0.4.0 Core", color = OuterSpace.copy(alpha = .65f), fontSize = 14.sp)
+        Setting(w.voice, voice, onVoice)
+        Text("Google TTS, если установлен; иначе системный движок Android", color = OuterSpace.copy(alpha = .65f), fontSize = 13.sp)
+        Text("Geckotouch Randomizer · 0.5.0 System TTS", color = OuterSpace.copy(alpha = .65f), fontSize = 14.sp)
     }
 }
 

@@ -13,8 +13,8 @@ android {
         applicationId = "ru.geckotouch.randomizer"
         minSdk = 23
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.4.0"
+        versionCode = 13
+        versionName = "0.5.0"
     }
 
     buildFeatures { compose = true }
