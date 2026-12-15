@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare Sherpa-ONNX-compatible Piper packs and the Kokoro Chinese pack."""
+"""Prepare Piper, Kokoro-RU Sveta, and Kokoro Chinese offline voice packs."""
 import json
 import pathlib
 import shutil
@@ -11,13 +11,6 @@ ROOT = pathlib.Path("build/voice-packs")
 ROOT.mkdir(parents=True, exist_ok=True)
 
 PIPER = {
-    "ru": {
-        "repo": "superkeka/piper-tts-luka",
-        "model_path": "ru/ru_RU/luka/medium/ru_RU-luka-medium.onnx",
-        "config_path": "ru/ru_RU/luka/medium/ru_RU-luka-medium.onnx.json",
-        "filename": "ru_RU-luka-medium.onnx",
-        "archive": "voice-ru.tar.bz2",
-    },
     "en": {
         "repo": "rhasspy/piper-voices",
         "model_path": "en/en_US/kristin/medium/en_US-kristin-medium.onnx",
@@ -44,7 +37,7 @@ PIPER = {
 
 def fetch(url: str, target: pathlib.Path, min_size: int = 100_000):
     target.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "Geckotouch-Randomizer/0.3.5"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Geckotouch-Randomizer/0.3.8"})
     with urllib.request.urlopen(request, timeout=180) as response, target.open("wb") as out:
         shutil.copyfileobj(response, out)
     if target.stat().st_size < min_size:
@@ -105,8 +98,54 @@ def make_piper_pack(code: str, item: dict):
     print(f"Prepared {archive} ({archive.stat().st_size} bytes)")
 
 
+
+def make_sveta_pack():
+    """Download the published quantized Kokoro-RU model and the Sveta style vector."""
+    work = ROOT / "work-ru-sveta"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    # Pinned upstream revision so a future upstream update cannot silently change the pack.
+    base = "https://huggingface.co/zaakirio/kokoro-ru/resolve/d649c57/"
+    model = work / "model_quantized.onnx"
+    voice = work / "sveta.bin"
+    config = work / "config.json"
+    fetch(base + "onnx/model_quantized.onnx", model, min_size=100_000_000)
+    fetch(base + "voices/sveta.bin", voice, min_size=500_000)
+    fetch(base + "config.json", config, min_size=1_000)
+    metadata = json.loads(config.read_text(encoding="utf-8"))
+    if "vocab" not in metadata or not isinstance(metadata["vocab"], dict):
+        raise RuntimeError("The upstream Kokoro-RU config does not contain the expected vocab map")
+    tokens = work / "tokens.txt"
+    with tokens.open("w", encoding="utf-8") as out:
+        for symbol, token_id in sorted(metadata["vocab"].items(), key=lambda item: int(item[1])):
+            if "\n" in symbol or "\r" in symbol:
+                raise RuntimeError(f"Unexpected newline in vocabulary symbol: {symbol!r}")
+            out.write(f"{symbol} {int(token_id)}\n")
+    notice = work / "VOICE_NOTICE.txt"
+    notice.write_text(
+        "Geckotouch Randomizer Russian voice pack: Sveta (ru-f)\n"
+        "Model: zaakirio/kokoro-ru, pinned revision d649c57\n"
+        "Model license: OpenRAIL; use is subject to the restrictions in the upstream model card.\n"
+        "Model card: https://huggingface.co/zaakirio/kokoro-ru\n"
+        "Voice pack: https://huggingface.co/news-production-app/news-voice-packs\n"
+        "The app uses the bundled Piper/eSpeak phonemizer for local Russian G2P.\n",
+        encoding="utf-8",
+    )
+    archive = ROOT / "voice-ru-sveta.tar.bz2"
+    with tarfile.open(archive, "w:bz2") as tar:
+        tar.add(model, arcname="model_quantized.onnx")
+        tar.add(voice, arcname="sveta.bin")
+        tar.add(tokens, arcname="tokens.txt")
+        tar.add(notice, arcname="VOICE_NOTICE.txt")
+    print(f"Prepared {archive} ({archive.stat().st_size} bytes)")
+
+
 for code, item in PIPER.items():
-    make_piper_pack(code, item)
+    if code != "ru":
+        make_piper_pack(code, item)
+
+make_sveta_pack()
 
 kokoro = ROOT / "voice-zh.tar.bz2"
 fetch(

@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                                     "de" -> "Sprachtest. Geckotouch ist bereit."
                                     "fr" -> "Test de la voix. Geckotouch est prêt."
                                     "zh" -> "语音测试。Geckotouch 已准备就绪。"
-                                    else -> "Проверка озвучивания. Голос Geckotouch готов к работе."
+                                    else -> "Проверка озвучивания. Голос готов к работе."
                                 }
                                 offlineTts.speak(code, phrase, speechRequestId)
                                 voiceStatus = "Проверка завершена успешно · офлайн"
@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun immersive(){ @Suppress("DEPRECATION") window.decorView.systemUiVisibility=(View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive()}
-    override fun onDestroy(){offlineTts.cancelSpeech();super.onDestroy()}
+    override fun onDestroy(){offlineTts.cancelSpeech();offlineTts.close();super.onDestroy()}
 }
 
 @Composable private fun RandomizerApp(
@@ -289,7 +289,7 @@ class MainActivity : ComponentActivity() {
         Setting(w.sound,sound,onSound)
         Setting(w.animation,animation,onAnimation)
         HorizontalDivider(color=SoftGreen)
-        Text("Голосовая модель · " + when(language) { "en" -> "Kristin · English"; "de" -> "Kerstin · Deutsch"; "fr" -> "Siwis · Français"; "zh" -> "Kokoro · 中文"; else -> "Luka · Русский" },color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.Bold)
+        Text("Голосовая модель · " + when(language) { "en" -> "Kristin · English"; "de" -> "Kerstin · Deutsch"; "fr" -> "Siwis · Français"; "zh" -> "Kokoro · 中文"; else -> "Sveta · Русский" },color=OuterSpace,fontSize=21.sp,fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(if(voiceReady) "●" else "○",color=if(voiceReady) OfficeGreen else OuterSpace,fontSize=20.sp)
             Text(voiceStatus,color=OuterSpace,fontSize=16.sp)
@@ -304,7 +304,7 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(onClick=onTestVoice,enabled=!voiceBusy && voiceReady) { Text("Проверить голос") }
         }
         Text("Голосовая модель загружается отдельно для выбранного языка. После загрузки синтез работает без интернета. Размер моделей зависит от языка; для китайского требуется больше свободного места.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
-        Text("Выбранные голоса: Luka (RU), Kristin (EN), Kerstin (DE), Siwis (FR), Kokoro zf_001 (ZH). Все модели работают локально после загрузки.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
+        Text("Выбранные голоса: Sveta (RU), Kristin (EN), Kerstin (DE), Siwis (FR), Kokoro zf_001 (ZH). Все модели работают локально после загрузки.",color=OuterSpace.copy(alpha=.78f),fontSize=14.sp)
         Text("Версия 0.3.5 · пять офлайн-языков озвучивания",color=OuterSpace.copy(alpha=.65f),fontSize=13.sp)
     }
 }

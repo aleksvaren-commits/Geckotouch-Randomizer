@@ -29,13 +29,13 @@ import java.util.concurrent.atomic.AtomicReference
 /** Five downloadable offline voices. Models are kept in app-private storage. */
 class MultiLanguageOfflineTts(private val context: Context) {
     companion object {
-        private const val RELEASE = "https://github.com/aleksvaren-commits/Geckotouch-Randomizer/releases/download/tts-models-v0.3.5"
+        private const val RELEASE = "https://github.com/aleksvaren-commits/Geckotouch-Randomizer/releases/download/tts-models-v0.3.8"
         private data class Voice(
             val code: String, val archive: String, val model: String,
-            val kokoro: Boolean = false, val speakerId: Int = 0
+            val kokoro: Boolean = false, val speakerId: Int = 0, val russianKokoro: Boolean = false
         )
         private val voices = mapOf(
-            "ru" to Voice("ru", "voice-ru.tar.bz2", "ru_RU-luka-medium.onnx"),
+            "ru" to Voice("ru", "voice-ru-sveta.tar.bz2", "model_quantized.onnx", russianKokoro = true),
             "en" to Voice("en", "voice-en.tar.bz2", "en_US-kristin-medium.onnx"),
             "de" to Voice("de", "voice-de.tar.bz2", "de_DE-kerstin-medium.onnx"),
             "fr" to Voice("fr", "voice-fr.tar.bz2", "fr_FR-siwis-medium.onnx"),
@@ -74,7 +74,11 @@ class MultiLanguageOfflineTts(private val context: Context) {
     fun isDownloaded(code: String): Boolean {
         val voice = voices[code] ?: return false
         val dir = File(root, code)
-        return if (voice.kokoro) {
+        return if (voice.russianKokoro) {
+            File(dir, "model_quantized.onnx").length() > 100_000_000L &&
+                File(dir, "sveta.bin").length() >= 500_000L &&
+                File(dir, "tokens.txt").length() > 100L
+        } else if (voice.kokoro) {
             File(dir, "model.int8.onnx").length() > 10_000_000L &&
                 File(dir, "voices.bin").length() > 1_000_000L &&
                 File(dir, "tokens.txt").length() > 100L &&
@@ -121,7 +125,7 @@ class MultiLanguageOfflineTts(private val context: Context) {
                 val audio = if (voice.kokoro) {
                     tts.generate(text, voice.speakerId, 0.96f)
                 } else {
-                    val espeakVoice = tts.lang().ifEmpty { "en-us" }
+                    val espeakVoice = if (voice.russianKokoro) "ru" else tts.lang().ifEmpty { "en-us" }
                     val phonemes = piperPhonemizeText(text, espeakVoice)
                         ?: error("Не удалось подготовить текст для синтеза")
                     val codes = try {
@@ -141,9 +145,28 @@ class MultiLanguageOfflineTts(private val context: Context) {
         }
     }
 
+    fun close() {
+        engines.values.forEach { try { it.release() } catch (_: Exception) {} }
+        engines.clear()
+    }
+
     private fun createEngine(voice: Voice): OfflineTts {
         val dir = File(root, voice.code)
-        val modelConfig = if (voice.kokoro) {
+        if (voice.russianKokoro || !voice.kokoro) piperPhonemizeInitialize(context)
+        val modelConfig = if (voice.russianKokoro) {
+            OfflineTtsModelConfig(
+                kokoro = OfflineTtsKokoroModelConfig(
+                    model = File(dir, "model_quantized.onnx").absolutePath,
+                    voices = File(dir, "sveta.bin").absolutePath,
+                    tokens = File(dir, "tokens.txt").absolutePath,
+                    lexicon = "",
+                    lengthScale = 1.0f
+                ),
+                numThreads = 4,
+                debug = false,
+                provider = "cpu"
+            )
+        } else if (voice.kokoro) {
             OfflineTtsModelConfig(
                 kokoro = OfflineTtsKokoroModelConfig(
                     model = File(dir, "model.int8.onnx").absolutePath,
@@ -157,7 +180,6 @@ class MultiLanguageOfflineTts(private val context: Context) {
                 provider = "cpu"
             )
         } else {
-            piperPhonemizeInitialize(context)
             OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
                     model = File(dir, voice.model).absolutePath,
@@ -184,7 +206,7 @@ class MultiLanguageOfflineTts(private val context: Context) {
                 val entry = tar.nextTarEntry ?: break
                 if (!entry.isFile) continue
                 val name = entry.name.substringAfterLast('/')
-                if (name !in setOf("model.onnx", "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-zh.txt", "lexicon-us-en.txt", "date-zh.fst", "number-zh.fst", "phone-zh.fst") &&
+                if (name !in setOf("model.onnx", "model.int8.onnx", "model_quantized.onnx", "sveta.bin", "tokens.txt", "voices.bin", "tokens.txt", "lexicon-zh.txt", "lexicon-us-en.txt", "date-zh.fst", "number-zh.fst", "phone-zh.fst") &&
                     !name.endsWith("-medium.onnx")) continue
                 val out = File(destination, name)
                 FileOutputStream(out).use { output ->
@@ -216,7 +238,7 @@ class MultiLanguageOfflineTts(private val context: Context) {
                     readTimeout = 180000
                     instanceFollowRedirects = false
                     requestMethod = "GET"
-                    setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.7")
+                    setRequestProperty("User-Agent", "Geckotouch-Randomizer/0.3.8")
                     setRequestProperty("Accept", "application/octet-stream")
                     setRequestProperty("Accept-Encoding", "identity")
                     setRequestProperty("Connection", "close")

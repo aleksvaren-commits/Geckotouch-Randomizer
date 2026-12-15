@@ -1,4 +1,4 @@
-name: Android debug APK + offline voice packs (0.3.7)
+name: Android debug APK + offline voice packs (0.3.8)
 
 on:
   push:
@@ -30,8 +30,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: tts-models-v0.3.5
-          name: Geckotouch Randomizer voice packs 0.3.5
+          tag_name: tts-models-v0.3.8
+          name: Geckotouch Randomizer voice packs 0.3.8
           prerelease: true
           make_latest: false
           overwrite_files: true
@@ -50,7 +50,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: GeckotouchRandomizer-0.3.7-debug-apk
+          name: GeckotouchRandomizer-0.3.8-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
