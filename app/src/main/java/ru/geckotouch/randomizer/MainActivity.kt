@@ -89,8 +89,13 @@ class MainActivity : ComponentActivity(), OnInitListener {
                     onClear = { lifecycleScope.launch { dao.clear() } },
                     onSpeak = { value, code -> speakNumber(value, code) },
                     onSave = { code, animation, noRepeat, voice, seen ->
-                        prefs.edit().putString("language", code).putBoolean("animation", animation)
-                            .putBoolean("no_repeat", noRepeat).putBoolean("voice_enabled", voice).putString("used", seen.joinToString(",")).apply()
+                        // Serialize the used-number set away from the UI thread.
+                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val serializedUsed = seen.joinToString(",")
+                            prefs.edit().putString("language", code).putBoolean("animation", animation)
+                                .putBoolean("no_repeat", noRepeat).putBoolean("voice_enabled", voice)
+                                .putString("used", serializedUsed).apply()
+                        }
                     }
                 )
             }
@@ -186,8 +191,23 @@ class MainActivity : ComponentActivity(), OnInitListener {
                             if (noRepeat && used.size.toLong() >= max - min + 1) cycleDialog = true
                             else {
                                 val next = if (noRepeat) {
-                                    var candidate: Int
-                                    do { candidate = Random.nextLong(min, max + 1).toInt() } while (candidate in used)
+                                    // A few random attempts keep the distribution natural while the set is sparse.
+                                    var candidate = Random.nextLong(min, max + 1).toInt()
+                                    var attempts = 0
+                                    while (candidate in used && attempts < 16) {
+                                        candidate = Random.nextLong(min, max + 1).toInt()
+                                        attempts++
+                                    }
+                                    // Near the end of a cycle, avoid an unbounded random-retry loop.
+                                    if (candidate in used) {
+                                        val range = max - min + 1
+                                        val start = Random.nextLong(range)
+                                        var offset = 0L
+                                        do {
+                                            candidate = (min + (start + offset) % range).toInt()
+                                            offset++
+                                        } while (candidate in used && offset < range)
+                                    }
                                     candidate
                                 } else Random.nextLong(min, max + 1).toInt()
                                 result = next; hasResult = true
@@ -221,8 +241,13 @@ class MainActivity : ComponentActivity(), OnInitListener {
     usedCount: Int, error: String?, animating: Boolean, animation: Boolean,
     onGenerate: () -> Unit, onReset: () -> Unit
 ) {
-    val scale by animateFloatAsState(if (animating && animation) 1.055f else 1f, tween(450), label = "gecko-scale")
-    val tilt by animateFloatAsState(if (animating && animation) -2.5f else 0f, tween(450), label = "gecko-tilt")
+    // Spring starts responding immediately and settles naturally instead of easing in slowly.
+    val mascotMotion = androidx.compose.animation.core.spring<Float>(
+        dampingRatio = 0.72f,
+        stiffness = 520f
+    )
+    val scale by animateFloatAsState(if (animating && animation) 1.055f else 1f, mascotMotion, label = "gecko-scale")
+    val tilt by animateFloatAsState(if (animating && animation) -2.5f else 0f, mascotMotion, label = "gecko-tilt")
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1.3f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(w.range, color = OuterSpace, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
